@@ -84,7 +84,7 @@
 
 	<section class="card" id="secTotal" hidden>
 		<div class="sec-head">
-			<h2>總成績<small>依組別分組，組內依總分由高到低排序</small></h2>
+			<h2>總成績<small>依組別分組，組內依總分由高到低排序；同分時「達成時間」較早者在前</small></h2>
 			<button class="ghost" id="csvTotal">下載 CSV</button>
 		</div>
 		<div class="scroll"><table id="tTotal"></table></div>
@@ -262,11 +262,13 @@
 			var st = students[sk] || (students[sk] = { contest: r.contest, group: r.group, account: r.account, q: {} });
 			var cur = st.q[r.no];
 			// 得分較高者取代；同分時取評分時間較新的一筆，時間也相同時取試算表中較後面（較晚寫入）的一筆
-			if (!cur) st.q[r.no] = { rec: r, count: 1 };
+			if (!cur) st.q[r.no] = { rec: r, count: 1, first: r };
 			else {
 				cur.count++;
 				if (r.score > cur.rec.score ||
 					(r.score === cur.rec.score && (r.time > cur.rec.time || (r.time === cur.rec.time && r.row > cur.rec.row)))) cur.rec = r;
+				// first：第一次拿到該題最高分的那筆（同分重複上傳不會讓達成時間變晚）
+				if (r.score > cur.first.score || (r.score === cur.first.score && r.time < cur.first.time)) cur.first = r;
 			}
 			// 最後評分時間：該考生所有上傳紀錄中最新的時間（不限計分的那筆）
 			if (r.time >= (st.lastTime || 0)) { st.lastTime = r.time; st.lastText = r.timeText; }
@@ -276,7 +278,13 @@
 		});
 		var list = Object.keys(students).map(function (k) {
 			var st = students[k], total = 0;
-			Object.keys(st.q).forEach(function (no) { total += st.q[no].rec.score; });
+			// 達成時間：各題「第一次拿到最高分」的時間中最晚的一個（也就是拿到目前總分的時間）
+			st.reachTime = 0; st.reachText = '';
+			Object.keys(st.q).forEach(function (no) {
+				var first = st.q[no].first;
+				total += st.q[no].rec.score;
+				if (first.time >= st.reachTime) { st.reachTime = first.time; st.reachText = first.timeText; }
+			});
 			st.total = total; st.answered = Object.keys(st.q).length;
 			return st;
 		}).sort(function (a, b) {
@@ -291,9 +299,11 @@
 			};
 		});
 		var qCount = groups.reduce(function (n, g) { return n + g.questions.length; }, 0);
-		// 總成績排序：競賽代碼 → 競賽組別 → 總分（高到低）→ 同分時依電腦代碼
+		// 總成績排序：競賽代碼 → 競賽組別 → 總分（高到低）→ 同分時達成時間較早者在前 → 電腦代碼
+		var reach = function (s) { return s.reachTime || Infinity; };   // 無法解析時間的排在同分者最後
 		var totalList = list.slice().sort(function (a, b) {
-			return natural(a.contest, b.contest) || natural(a.group, b.group) || (b.total - a.total) || natural(a.account, b.account);
+			return natural(a.contest, b.contest) || natural(a.group, b.group) || (b.total - a.total) ||
+				(reach(a) - reach(b)) || natural(a.account, b.account);
 		});
 		return { students: list, totalList: totalList, groups: groups, qCount: qCount, rowCount: recs.length };
 	}
@@ -354,9 +364,13 @@
 		}).join('');
 
 		// 總成績
-		var t = '<thead><tr>' + leadHead + '<th>作答題數</th><th>總分</th><th>最後評分時間</th></tr></thead><tbody>';
+		var t = '<thead><tr><th>名次</th>' + leadHead + '<th>作答題數</th><th>總分</th><th title="拿到目前總分的時間（同分時較早者在前）">達成時間</th><th>最後評分時間</th></tr></thead><tbody>';
+		var rank = 0, prevKey = null;
 		a.totalList.forEach(function (s) {
-			t += '<tr>' + lead(s) + '<td>' + s.answered + '</td><td class="total">' + s.total + '</td><td>' + esc(s.lastText) + '</td></tr>';
+			var key = s.contest + '\u0001' + s.group;
+			rank = key === prevKey ? rank + 1 : 1;   // 每個組別重新排名次
+			prevKey = key;
+			t += '<tr><td>' + rank + '</td>' + lead(s) + '<td>' + s.answered + '</td><td class="total">' + s.total + '</td><td>' + esc(s.reachText) + '</td><td>' + esc(s.lastText) + '</td></tr>';
 		});
 		$('tTotal').innerHTML = t + '</tbody>';
 	}
@@ -394,8 +408,14 @@
 	};
 	$('csvTotal').onclick = function () {
 		if (!current) return;
-		var rows = [['競賽代碼', '電腦代碼', '競賽組別', '作答題數', '總分', '最後評分時間']];
-		current.totalList.forEach(function (s) { rows.push([s.contest, s.account, s.group, s.answered, s.total, s.lastText]); });
+		var rows = [['名次', '競賽代碼', '電腦代碼', '競賽組別', '作答題數', '總分', '達成時間', '最後評分時間']];
+		var rank = 0, prevKey = null;
+		current.totalList.forEach(function (s) {
+			var key = s.contest + '\u0001' + s.group;
+			rank = key === prevKey ? rank + 1 : 1;
+			prevKey = key;
+			rows.push([rank, s.contest, s.account, s.group, s.answered, s.total, s.reachText, s.lastText]);
+		});
 		download('總成績.csv', rows);
 	};
 

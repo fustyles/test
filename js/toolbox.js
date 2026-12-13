@@ -100,7 +100,8 @@ var catSystem = '<xml>'+
 '    </shadow>'+
 '    </value>'+
 '    </block>'+
-'    <block type="math_on_list"></block>'+
+//  競賽版移除「清單統計（總和／最大／平均…）」積木，避免找最大值、加總類題目一個積木就完成；要恢復時取消下一行註解
+// '    <block type="math_on_list"></block>'+
 '    <block type="math_modulo">'+
 '    <value name="DIVIDEND">'+
 '    <shadow type="math_number">'+
@@ -269,7 +270,8 @@ var catSystem = '<xml>'+
 '    <value name="LIST">'+
 '    </value>'+
 '    </block>'+
-'    <block type="lists_sort"></block>'+
+//  競賽版移除「清單排序」積木，避免排名類題目一個積木就完成；要恢復時取消下一行註解
+// '    <block type="lists_sort"></block>'+
 '    <block type="lists_split">'+
 '    <value name="DELIM">'+
 '    </value>'+

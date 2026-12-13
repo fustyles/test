@@ -2576,6 +2576,28 @@ document.addEventListener('DOMContentLoaded', function() {
 		}).filter(function (c) { return c.input !== ''; });
 	}
 
+	// ---------- 測資加密（雙層加密的內層）----------
+	//  題庫檔整檔以競賽代碼加密（外層）；檔案中每一筆評分測資另外加密（內層），格式 "enc:密文"。
+	//  題庫載入、匯入題目、存進 localStorage 時，測資都維持密文；
+	//  只有按「正式評分」時才在記憶體中解密，交給評分用的隱藏 iframe 比對，評分結束即丟棄。
+	//  內層金鑰由競賽代碼加上 TESTDATA_PEPPER 組成；TESTDATA_PEPPER 必須與後台 encryptTestbank.html 完全相同。
+	//  （未加密的舊題庫仍可評分，以便相容）
+	var TESTDATA_PREFIX = 'enc:';
+	var TESTDATA_PEPPER = 'FrancisBlocks|TestData|v1';
+	function testdataPassphrase(key) { return 'TC|' + key + '|' + TESTDATA_PEPPER; }
+
+	// 解密單筆測資；未加密的舊格式原樣傳回；金鑰錯誤丟出例外
+	function decryptTestCase(text) {
+		text = String(text == null ? '' : text).trim();
+		if (text.indexOf(TESTDATA_PREFIX) !== 0) return text;
+		if (!examKey || typeof CryptoJS === 'undefined') throw new Error('尚未登錄，無法解密評分測資');
+		var plain = '';
+		try { plain = CryptoJS.AES.decrypt(text.slice(TESTDATA_PREFIX.length), testdataPassphrase(examKey)).toString(CryptoJS.enc.Utf8); }
+		catch (e) { plain = ''; }
+		if (!plain) throw new Error('評分測資解密失敗（競賽代碼與題庫不符）');
+		return plain;
+	}
+
 	// 評分前的積木檢查（與原本「驗證」相同），不通過回傳錯誤訊息
 	function gradingPrecheck() {
 		if (scratchStyle && workspace.getBlocksByType("javascript_start_scratch", false).length != 1)
@@ -2707,6 +2729,14 @@ document.addEventListener('DOMContentLoaded', function() {
 			if (pre) {
 				outcomes = cases.map(function () { return { outcome: 'fail' }; });   // 積木不完整：全部不通過
 			} else {
+				// 使用時才解密測資：只存在這個區域變數中，評分結束後清除
+				var plainInputs;
+				try { plainInputs = cases.map(function (c) { return decryptTestCase(c.input); }); }
+				catch (e) {
+					console.error(e);
+					cur.innerHTML = '<div class="gp-msg gp-err">' + escapeHtml(e.message || String(e)) + '</div>';
+					return null;
+				}
 				cur.innerHTML = '<div class="gp-msg">正式評分執行中…</div>';
 				toggleConsoleForm(false);
 				var container = document.getElementById('gradingContainer');
@@ -2728,8 +2758,9 @@ document.addEventListener('DOMContentLoaded', function() {
 					function () { stopAll('timeout'); },
 					function () { userStopped = true; stopAll('stopped'); });
 				outcomes = await Promise.all(cases.map(function (c, i) {
-					return runGradingCase(container, c.input, i, stoppers, function () { stopAll('stopped'); });
+					return runGradingCase(container, plainInputs[i], i, stoppers, function () { stopAll('stopped'); });
 				}));
+				plainInputs = null;     // 明碼測資用完即丟
 				RunWatch.finish();
 				container.remove();
 				// 按「正式評分」時手動停止：不計分、不留紀錄（儲存時停止則照常存檔，分數記 0）
