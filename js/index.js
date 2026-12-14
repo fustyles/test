@@ -2580,22 +2580,28 @@ document.addEventListener('DOMContentLoaded', function() {
 	//  題庫檔整檔以競賽代碼加密（外層）；檔案中每一筆評分測資另外加密（內層），格式 "enc:密文"。
 	//  題庫載入、匯入題目、存進 localStorage 時，測資都維持密文；
 	//  只有按「正式評分」時才在記憶體中解密，交給評分用的隱藏 iframe 比對，評分結束即丟棄。
-	//  內層金鑰由競賽代碼加上 TESTDATA_PEPPER 組成；TESTDATA_PEPPER 必須與後台 encryptTestbank.html 完全相同。
+	//  內層密碼與外層密碼相同，都是競賽代碼本身（例如 '0000'）；必須與後台 encryptTestbank.html 的 testdataPassphrase() 一致。
 	//  （未加密的舊題庫仍可評分，以便相容）
 	var TESTDATA_PREFIX = 'enc:';
-	var TESTDATA_PEPPER = 'FrancisBlocks|TestData|v1';
-	function testdataPassphrase(key) { return 'TC|' + key + '|' + TESTDATA_PEPPER; }
+	function testdataPassphrase(key) { return String(key); }
+	// 舊版內層密碼（'TC|' + 金鑰 + '|FrancisBlocks|TestData|v1'）：僅供解密相容，
+	// 讓更新前已存進 localStorage 的題目或舊題庫檔仍可評分；新加密一律使用 testdataPassphrase()
+	function legacyTestdataPassphrase(key) { return 'TC|' + key + '|FrancisBlocks|TestData|v1'; }
 
 	// 解密單筆測資；未加密的舊格式原樣傳回；金鑰錯誤丟出例外
 	function decryptTestCase(text) {
 		text = String(text == null ? '' : text).trim();
 		if (text.indexOf(TESTDATA_PREFIX) !== 0) return text;
 		if (!examKey || typeof CryptoJS === 'undefined') throw new Error('尚未登錄，無法解密評分測資');
-		var plain = '';
-		try { plain = CryptoJS.AES.decrypt(text.slice(TESTDATA_PREFIX.length), testdataPassphrase(examKey)).toString(CryptoJS.enc.Utf8); }
-		catch (e) { plain = ''; }
-		if (!plain) throw new Error('評分測資解密失敗（競賽代碼與題庫不符）');
-		return plain;
+		var cipher = text.slice(TESTDATA_PREFIX.length);
+		var passes = [testdataPassphrase(examKey), legacyTestdataPassphrase(examKey)];
+		for (var i = 0; i < passes.length; i++) {
+			var plain = '';
+			try { plain = CryptoJS.AES.decrypt(cipher, passes[i]).toString(CryptoJS.enc.Utf8); }
+			catch (e) { plain = ''; }
+			if (plain) return plain;
+		}
+		throw new Error('評分測資解密失敗（競賽代碼與題庫不符）');
 	}
 
 	// 評分前的積木檢查（與原本「驗證」相同），不通過回傳錯誤訊息
